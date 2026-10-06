@@ -41,7 +41,7 @@ def save_config(data):
 
 CHECKBOX_KEYS = ("boxart", "videos", "gamelist", "bezels", "manuals",
                  "marquees", "3dboxes", "screenshots", "overwrite", "verbose",
-                 "notfound_cache")
+                 "notfound_cache", "resume")
 
 # Color palette
 _CLR_BG     = "#2b2b2b"   # main background
@@ -172,6 +172,13 @@ class ScraperGUI(tk.Tk):
         except ImportError:
             _ver = "?"
         self.title(f"AGSG CCF FE Scraper  v{_ver}")
+        icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png")
+        if os.path.isfile(icon_path):
+            try:
+                self._icon_img = tk.PhotoImage(file=icon_path)  # kept alive on self, or Tk drops it
+                self.iconphoto(True, self._icon_img)
+            except tk.TclError:
+                pass
         self.resizable(True, True)
         self.minsize(820, 520)
         self.geometry("1200x740")
@@ -383,6 +390,7 @@ class ScraperGUI(tk.Tk):
         self.var_overwrite       = tk.BooleanVar(value=False)
         self.var_verbose         = tk.BooleanVar(value=False)
         self.var_notfound_cache  = tk.BooleanVar(value=False)
+        self.var_resume          = tk.BooleanVar(value=True)
 
         _OP = {"padx": 6, "pady": 2}
         ttk.Checkbutton(frm_opt, text="Boxart",        variable=self.var_boxart     ).grid(row=0, column=0, sticky="w", **_OP)
@@ -399,6 +407,9 @@ class ScraperGUI(tk.Tk):
         ttk.Separator(frm_opt, orient="vertical").grid(row=0, column=6, rowspan=2, sticky="ns", padx=8)
         ttk.Checkbutton(frm_opt, text="Skip not found\n(save KO quota)",
                         variable=self.var_notfound_cache).grid(row=0, column=7, rowspan=2, sticky="w", **_OP)
+        ttk.Separator(frm_opt, orient="vertical").grid(row=0, column=8, rowspan=2, sticky="ns", padx=8)
+        ttk.Checkbutton(frm_opt, text="Resume after stop\n(save progress)",
+                        variable=self.var_resume).grid(row=0, column=9, rowspan=2, sticky="w", **_OP)
 
         # Language / Region selection
         self.var_lang   = tk.StringVar(value="en")
@@ -1025,9 +1036,18 @@ class ScraperGUI(tk.Tk):
 
         try:
             import scraper
-        except ImportError:
-            messagebox.showerror("Import error",
-                "scraper.py not found.\nMake sure scraper.py is in the same folder as this file.")
+        except ImportError as _ie:
+            if isinstance(_ie, ModuleNotFoundError) and getattr(_ie, "name", None) == "scraper":
+                messagebox.showerror("Import error",
+                    "scraper.py not found.\nMake sure scraper.py is in the same folder as this file.")
+            else:
+                messagebox.showerror("Import error",
+                    f"A required module is missing:\n\n{_ie}\n\n"
+                    "Install it with:\n  pip install -r requirements.txt\n\n"
+                    "On macOS/Linux you may need a virtual environment first:\n"
+                    "  python3 -m venv .venv\n"
+                    "  source .venv/bin/activate\n"
+                    "  pip install -r requirements.txt")
             self._done()
             return
 
@@ -1113,7 +1133,13 @@ class ScraperGUI(tk.Tk):
                     lang=self.var_lang.get(),
                     region=self.var_region.get(),
                 )
+                def _login_error_cb(message):
+                    text = f"Daily quota — login rejected: {message}"
+                    self.after(0, lambda t=text:
+                               self.lbl_quota.config(text=t, foreground="#cc0000"))
+
                 client.on_quota_update = _quota_cb
+                client.on_login_error = _login_error_cb
                 s = scraper.Scraper(
                     games_dir=Path(games_dir) if not sftp_ctx else Path("/"),
                     client=client,
@@ -1138,6 +1164,7 @@ class ScraperGUI(tk.Tk):
                     profile=self.var_profile.get(),
                     ra_user=self.var_ra_user.get().strip(),
                     ra_key=self.var_ra_key.get().strip(),
+                    resume=self.var_resume.get(),
                 )
                 s.run()
                 self._log_queue.put("\n✔ All done.\n")
