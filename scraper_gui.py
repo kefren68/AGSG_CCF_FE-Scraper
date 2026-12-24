@@ -516,6 +516,9 @@ class ScraperGUI(tk.Tk):
         self._all_systems = ["— auto —"] + _sys_display
         self._cb_system["values"] = self._all_systems
         self._cb_system.current(0)
+        # Remember which folders had their system picked BY HAND (not just suggested)
+        self._manual_choice = set()
+        self._cb_system.bind("<<ComboboxSelected>>", lambda _e: self._manual_choice.add(self.var_folder.get()))
         self._cb_system.grid(row=0, column=3, sticky="w", **PAD)
 
         ttk.Button(frm_map, text="↺", width=3,
@@ -674,9 +677,14 @@ class ScraperGUI(tk.Tk):
         if not isinstance(fsmap, dict):
             fsmap = {}
         if folder_sel and folder_sel != "— all —" and sys_sel and sys_sel != "— auto —":
+            _new_id  = self._ss_display_to_id.get(sys_sel)
+            _old     = fsmap.get(folder_sel)
+            _manual  = (folder_sel in getattr(self, "_manual_choice", set())) or \
+                       (isinstance(_old, dict) and _old.get("manual") and _old.get("id") == _new_id)
             fsmap[folder_sel] = {
                 "display": sys_sel,
-                "id":      self._ss_display_to_id.get(sys_sel),
+                "id":      _new_id,
+                "manual":  bool(_manual),
             }
         cfg["folder_system_map"] = fsmap
         # Keep legacy single-pair keys for backwards compat
@@ -707,6 +715,7 @@ class ScraperGUI(tk.Tk):
         cfg["overlay_base_path"] = self.var_overlay_base.get().strip()
         cfg["profile"] = self.var_profile.get()
         save_config(cfg)
+        self._cfg["folder_system_map"] = cfg.get("folder_system_map", {})
 
     def _clear_placeholder(self, widget, var):
         if widget.get() == self._PLACEHOLDER:
@@ -730,6 +739,15 @@ class ScraperGUI(tk.Tk):
             return
         if not new_display:
             return
+        # Also fetch ScreenScraper's folder-name aliases ("gba", "megadrive", "psx" ...) so that the
+        # automatic suggestion knows them. If the download fails, forget the empty result so the
+        # scraping run can try again.
+        try:
+            import scraper as _scr
+            if not _scr.build_screenscraper_system_ids():
+                _scr._dynamic_system_ids_cache = None
+        except Exception:
+            pass
         new_values = ["— auto —"] + new_display
         current    = self.var_sys_override.get()
         self._all_systems      = new_values
@@ -777,6 +795,30 @@ class ScraperGUI(tk.Tk):
                     self.var_sys_override.set(disp)
                     return
 
+        # 1b) Same name ignoring spaces / hyphens / punctuation ("Mega Drive" = "Megadrive"),
+        #     checked on the curated names, on the ScreenScraper aliases (when already
+        #     downloaded) and on the system names in the list.
+        try:
+            from scraper import lookup_system_id as _lookup
+            import scraper as _scr
+            _amap = {**(_scr._dynamic_system_ids_cache or {}), **SYSTEM_IDS}
+        except ImportError:
+            _lookup, _amap = None, {}
+        _compact = lambda t: _re.sub(r"[^a-z0-9]", "", t.lower())
+        _fc = _compact(folder)
+        if _fc:
+            target_id = _lookup(folder, _amap) if _lookup else None
+            if target_id is None:
+                for disp, sid in self._ss_display_to_id.items():
+                    if _compact(disp.rsplit("  [", 1)[0]) == _fc:
+                        target_id = sid
+                        break
+            if target_id is not None:
+                for disp, sid in self._ss_display_to_id.items():
+                    if sid == target_id:
+                        self.var_sys_override.set(disp)
+                        return
+
         # 2) Substring match: folder name contained in system name (or vice-versa)
         folder_str = " ".join(_norm(folder))
         best_disp  = None
@@ -799,9 +841,13 @@ class ScraperGUI(tk.Tk):
                 best_score = score
                 best_disp  = disp
 
-        # Only auto-select if there's a reasonably confident match
+        # Only auto-select if there's a reasonably confident match;
+        # otherwise go back to "— auto —" so the system of the previous folder
+        # is not kept by mistake.
         if best_disp and best_score >= 0.3:
             self.var_sys_override.set(best_disp)
+        else:
+            self.var_sys_override.set("— auto —")
 
     def _apply_systems_list(self, values, current):
         self._cb_system["values"] = values
@@ -1063,7 +1109,15 @@ class ScraperGUI(tk.Tk):
                 folder_overrides = None
         else:
             opt_system = None
-            folder_overrides = None
+            # "— all —": use the system you chose BY HAND for each folder in the past
+            folder_overrides = {}
+            for _fld, _entry in self._cfg.get("folder_system_map", {}).items():
+                # only choices made by hand: automatic suggestions saved in the past
+                # may be wrong and must not be forced on every folder
+                _sid = _entry.get("id") if isinstance(_entry, dict) and _entry.get("manual") else None
+                if _sid:
+                    folder_overrides[_fld] = _sid
+            folder_overrides = folder_overrides or None
 
         # Collect selected extensions (None = use automatic SYSTEM_EXTENSIONS whitelist)
         if self._ext_vars:
