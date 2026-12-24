@@ -18,6 +18,7 @@ Note: use your USERNAME (not email) in --user
 import os
 import re
 import sys
+import glob
 import copy
 import json
 import time
@@ -1785,7 +1786,7 @@ class Scraper:
                     pass
 
             # Already fully cached: skip API call
-            _manual_exists  = bool(list(manual_dir.glob(f"{stem}.*")))
+            _manual_exists  = bool(list(manual_dir.glob(f"{glob.escape(stem)}.*")))
             _bezel_cached      = not self.do_bezels      or bezel_dest.exists()
             _manual_cached     = not self.do_manuals     or _manual_exists
             _marquee_cached    = not self.do_marquees    or marquee_dest.exists()
@@ -2005,7 +2006,7 @@ class Scraper:
 
             # --- Manual ---
             if self.do_manuals:
-                existing_manual = list(manual_dir.glob(f"{stem}.*"))
+                existing_manual = list(manual_dir.glob(f"{glob.escape(stem)}.*"))
                 if self.overwrite or not existing_manual:
                     url = _media_url("manual", "manuel")
                     if url:
