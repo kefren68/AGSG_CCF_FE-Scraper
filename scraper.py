@@ -1786,7 +1786,7 @@ class Scraper:
                     pass
 
             # Already fully cached: skip API call
-            _manual_exists  = bool(list(manual_dir.glob(f"{glob.escape(stem)}.*")))
+            _manual_exists = any(p.stem.lower() == stem.lower() for p in manual_dir.glob(f"{glob.escape(stem)}.*"))
             _bezel_cached      = not self.do_bezels      or bezel_dest.exists()
             _manual_cached     = not self.do_manuals     or _manual_exists
             _marquee_cached    = not self.do_marquees    or marquee_dest.exists()
@@ -2006,7 +2006,7 @@ class Scraper:
 
             # --- Manual ---
             if self.do_manuals:
-                existing_manual = list(manual_dir.glob(f"{glob.escape(stem)}.*"))
+                existing_manual = [p for p in manual_dir.glob(f"{glob.escape(stem)}.*") if p.stem.lower() == stem.lower()]
                 if self.overwrite or not existing_manual:
                     url = _media_url("manual", "manuel")
                     if url:
